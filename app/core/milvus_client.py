@@ -212,28 +212,16 @@ class MilvusClientManager:
         if self._collection is None:
             self._collection = Collection(self.COLLECTION_NAME)
 
-        # 检查 collection 是否已加载（兼容多版本）
         try:
-            # 方法 1: 尝试使用 utility.load_state（新版本）
-            load_state = utility.load_state(self.COLLECTION_NAME)
-            # load_state 返回字符串或枚举，如 "Loaded" 或 "NotLoad"
-            state_name = getattr(load_state, "name", str(load_state))
-            if state_name != "Loaded":
-                self._collection.load()
-                logger.info(f"成功加载 collection '{self.COLLECTION_NAME}'")
-            else:
+            self._collection.load()
+            logger.info(f"成功加载 collection '{self.COLLECTION_NAME}'")
+        except MilvusException as e:
+            error_msg = str(e).lower()
+            if "already loaded" in error_msg or "loaded" in error_msg:
                 logger.info(f"Collection '{self.COLLECTION_NAME}' 已加载")
-        except AttributeError:
-            # 方法 2: 直接尝试加载，捕获 "already loaded" 异常
-            try:
-                self._collection.load()
-                logger.info(f"成功加载 collection '{self.COLLECTION_NAME}'")
-            except MilvusException as e:
-                error_msg = str(e).lower()
-                if "already loaded" in error_msg or "loaded" in error_msg:
-                    logger.info(f"Collection '{self.COLLECTION_NAME}' 已加载")
-                else:
-                    raise
+            else:
+                logger.error(f"加载 collection 失败: {e}")
+                raise
         except Exception as e:
             logger.error(f"加载 collection 失败: {e}")
             raise

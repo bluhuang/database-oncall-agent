@@ -36,7 +36,7 @@ async def chat(request: ChatRequest):
     """
     try:
         logger.info(f"[会话 {request.id}] 收到快速对话请求: {request.question}")
-        answer = await rag_agent_service.query(
+        answer = rag_agent_service.query(
             request.question,
             session_id=request.id
         )

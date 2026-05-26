@@ -1,0 +1,149 @@
+"""RAG Agent 服务 - 检索增强生成（DashScope LLM）"""
+
+from typing import AsyncGenerator, Dict, Any, List, Optional
+from openai import OpenAI
+from loguru import logger
+
+from app.config import config
+from app.services.vector_search_service import vector_search_service
+
+
+# DashScope OpenAI 兼容客户端（与 embedding 使用相同的 base_url）
+_DASHSCOPE_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+
+class RagAgentService:
+    """RAG Agent 服务"""
+
+    def __init__(self):
+        self._client: Optional[OpenAI] = None
+        self._sessions: Dict[str, List[Dict[str, str]]] = {}
+
+    def _get_client(self) -> OpenAI:
+        if self._client is None:
+            api_key = config.dashscope_api_key
+            if not api_key:
+                raise ValueError("DASHSCOPE_API_KEY 未设置")
+            self._client = OpenAI(api_key=api_key, base_url=_DASHSCOPE_BASE_URL)
+        return self._client
+
+    def query(self, question: str, session_id: str = "default") -> str:
+        """执行 RAG 查询并返回 LLM 生成结果"""
+        logger.info(f"[会话 {session_id}] RAG 查询: {question}")
+
+        # 1. 检索相关文档
+        search_results = vector_search_service.search_similar_documents(
+            query=question, top_k=config.rag_top_k
+        )
+
+        # 2. 构建上下文
+        context = "\n\n".join(
+            f"[片段 {i+1}](来源: {r.metadata.get('_source', 'unknown')})\n{r.content}"
+            for i, r in enumerate(search_results)
+        )
+
+        logger.info(f"[会话 {session_id}] 检索到 {len(search_results)} 个相关片段")
+
+        # 3. 构建 prompt
+        system_prompt = """你是一个数据库运维助手。请基于以下参考文档回答用户问题。
+如果你不确定答案，请直接说明不知道，不要编造信息。"""
+        if search_results:
+            user_prompt = f"""参考文档：
+{context}
+
+用户问题：{question}"""
+        else:
+            user_prompt = f"""未检索到相关文档。
+
+用户问题：{question}"""
+
+        # 4. 调用 DashScope LLM
+        client = self._get_client()
+        resp = client.chat.completions.create(
+            model=config.rag_model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.3,
+            stream=False,
+        )
+
+        answer = resp.choices[0].message.content or ""
+        logger.info(f"[会话 {session_id}] LLM 生成完成, 长度={len(answer)} 字符")
+        return answer
+
+    async def query_stream(
+        self, question: str, session_id: str = "default"
+    ) -> AsyncGenerator[Dict[str, Any], None]:
+        """流式 RAG 查询"""
+        logger.info(f"[会话 {session_id}] 流式 RAG 查询: {question}")
+
+        # 1. 检索
+        search_results = vector_search_service.search_similar_documents(
+            query=question, top_k=config.rag_top_k
+        )
+        context = "\n\n".join(
+            f"[片段 {i+1}](来源: {r.metadata.get('_source', 'unknown')})\n{r.content}"
+            for i, r in enumerate(search_results)
+        )
+
+        # 发送检索结果事件
+        yield {
+            "type": "search_results",
+            "data": {
+                "count": len(search_results),
+                "results": [r.to_dict() for r in search_results],
+            },
+        }
+
+        system_prompt = """你是一个数据库运维助手。请基于以下参考文档回答用户问题。
+如果你不确定答案，请直接说明不知道，不要编造信息。"""
+        if search_results:
+            user_prompt = f"""参考文档：
+{context}
+
+用户问题：{question}"""
+        else:
+            user_prompt = f"""未检索到相关文档。
+
+用户问题：{question}"""
+
+        # 2. 流式调用 DashScope LLM
+        client = self._get_client()
+        stream = client.chat.completions.create(
+            model=config.rag_model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.3,
+            stream=True,
+        )
+
+        full_answer = ""
+        for chunk in stream:
+            delta = chunk.choices[0].delta.content or ""
+            if delta:
+                full_answer += delta
+                yield {"type": "content", "data": delta}
+
+        yield {
+            "type": "complete",
+            "data": {"answer": full_answer, "tool_calls": []},
+        }
+        logger.info(f"[会话 {session_id}] 流式 LLM 生成完成, 长度={len(full_answer)} 字符")
+
+    def clear_session(self, session_id: str) -> bool:
+        """清空会话历史"""
+        if session_id in self._sessions:
+            del self._sessions[session_id]
+            return True
+        return False
+
+    def get_session_history(self, session_id: str) -> List[Dict[str, str]]:
+        """获取会话历史"""
+        return self._sessions.get(session_id, [])
+
+
+rag_agent_service = RagAgentService()
