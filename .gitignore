@@ -8,3 +8,9 @@ logs/
 volumes/
 *.db
 .DS_Store
+
+# 数据集下载
+data/
+
+# 评估报告产物
+docs/benchmarks/

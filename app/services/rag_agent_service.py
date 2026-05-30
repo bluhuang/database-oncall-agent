@@ -8,7 +8,7 @@ from app.config import config
 from app.services.vector_search_service import vector_search_service
 
 
-# DashScope OpenAI 兼容客户端（与 embedding 使用相同的 base_url）
+# DashScope OpenAI 兼容客户端
 _DASHSCOPE_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
 
@@ -21,11 +21,57 @@ class RagAgentService:
 
     def _get_client(self) -> OpenAI:
         if self._client is None:
-            api_key = config.dashscope_api_key
+            api_key = config.llm_api_key or config.dashscope_api_key
+            base_url = config.llm_base_url or _DASHSCOPE_BASE_URL
             if not api_key:
-                raise ValueError("DASHSCOPE_API_KEY 未设置")
-            self._client = OpenAI(api_key=api_key, base_url=_DASHSCOPE_BASE_URL)
+                raise ValueError("API Key 未设置")
+            self._client = OpenAI(api_key=api_key, base_url=base_url)
         return self._client
+
+    def generate_from_context(
+        self,
+        question: str,
+        contexts: List[str],
+        model: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+    ) -> str:
+        """基于给定上下文直接生成答案（不触发二次检索）
+
+        Args:
+            question: 用户问题
+            contexts: 检索到的上下文文本列表
+            model: LLM 模型名（默认使用 config.rag_model）
+            system_prompt: 自定义系统提示词
+
+        Returns:
+            str: 生成的答案
+        """
+        client = self._get_client()
+        model_name = model or config.rag_model
+        sp = system_prompt or (
+            "你是一个智能助手。请基于以下参考文档回答用户问题。"
+            "如果你不确定答案，请直接说明不知道，不要编造信息。"
+        )
+        if contexts:
+            ctx_str = "\n\n".join(
+                f"[片段 {i+1}]\n{c}" for i, c in enumerate(contexts)
+            )
+            user_prompt = f"参考文档：\n{ctx_str}\n\n用户问题：{question}"
+        else:
+            user_prompt = f"未检索到相关文档。\n\n用户问题：{question}"
+
+        resp = client.chat.completions.create(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": sp},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.3,
+            stream=False,
+        )
+        answer = resp.choices[0].message.content or ""
+        logger.info(f"generate_from_context 完成, 长度={len(answer)} 字符")
+        return answer
 
     def query(self, question: str, session_id: str = "default") -> str:
         """执行 RAG 查询并返回 LLM 生成结果"""
@@ -44,34 +90,9 @@ class RagAgentService:
 
         logger.info(f"[会话 {session_id}] 检索到 {len(search_results)} 个相关片段")
 
-        # 3. 构建 prompt
-        system_prompt = """你是一个数据库运维助手。请基于以下参考文档回答用户问题。
-如果你不确定答案，请直接说明不知道，不要编造信息。"""
-        if search_results:
-            user_prompt = f"""参考文档：
-{context}
-
-用户问题：{question}"""
-        else:
-            user_prompt = f"""未检索到相关文档。
-
-用户问题：{question}"""
-
-        # 4. 调用 DashScope LLM
-        client = self._get_client()
-        resp = client.chat.completions.create(
-            model=config.rag_model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.3,
-            stream=False,
-        )
-
-        answer = resp.choices[0].message.content or ""
-        logger.info(f"[会话 {session_id}] LLM 生成完成, 长度={len(answer)} 字符")
-        return answer
+        # 3. 调用 generate_from_context
+        contexts = [r.content for r in search_results]
+        return self.generate_from_context(question, contexts)
 
     async def query_stream(
         self, question: str, session_id: str = "default"
