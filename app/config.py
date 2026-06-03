@@ -50,6 +50,16 @@ class Settings(BaseSettings):
     rag_top_k: int = 3
     rag_model: str = "qwen-max"  # 使用快速响应模型，不带扩展思考
 
+    # 检索策略配置
+    retrieval_mode: str = "hybrid"  # vector | bm25 | hybrid
+    rrf_k: int = 60  # RRF 融合参数，越大排名影响越平滑
+    bm25_enabled: bool = True
+
+    # 重排序配置
+    rerank_enabled: bool = True
+    rerank_model: str = "BAAI/bge-reranker-base"
+    rerank_top_k: int = 5
+
     # 文档分块配置
     chunk_max_size: int = 800
     chunk_overlap: int = 100

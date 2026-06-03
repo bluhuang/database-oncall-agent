@@ -5,7 +5,7 @@ from openai import OpenAI
 from loguru import logger
 
 from app.config import config
-from app.services.vector_search_service import vector_search_service
+from app.services.hybrid_search_service import hybrid_search_service
 
 
 # DashScope OpenAI 兼容客户端
@@ -77,20 +77,21 @@ class RagAgentService:
         """执行 RAG 查询并返回 LLM 生成结果"""
         logger.info(f"[会话 {session_id}] RAG 查询: {question}")
 
-        # 1. 检索相关文档
-        search_results = vector_search_service.search_similar_documents(
-            query=question, top_k=config.rag_top_k
+        search_results = hybrid_search_service.search(
+            query=question,
+            top_k=config.rag_top_k,
+            mode=config.retrieval_mode,
+            rrf_k=config.rrf_k,
+            rerank=config.rerank_enabled,
         )
 
-        # 2. 构建上下文
         context = "\n\n".join(
             f"[片段 {i+1}](来源: {r.metadata.get('_source', 'unknown')})\n{r.content}"
             for i, r in enumerate(search_results)
         )
 
-        logger.info(f"[会话 {session_id}] 检索到 {len(search_results)} 个相关片段")
+        logger.info(f"[会话 {session_id}] 检索到 {len(search_results)} 个相关片段 (模式: {config.retrieval_mode})")
 
-        # 3. 调用 generate_from_context
         contexts = [r.content for r in search_results]
         return self.generate_from_context(question, contexts)
 
@@ -100,10 +101,14 @@ class RagAgentService:
         """流式 RAG 查询"""
         logger.info(f"[会话 {session_id}] 流式 RAG 查询: {question}")
 
-        # 1. 检索
-        search_results = vector_search_service.search_similar_documents(
-            query=question, top_k=config.rag_top_k
+        search_results = hybrid_search_service.search(
+            query=question,
+            top_k=config.rag_top_k,
+            mode=config.retrieval_mode,
+            rrf_k=config.rrf_k,
+            rerank=config.rerank_enabled,
         )
+
         context = "\n\n".join(
             f"[片段 {i+1}](来源: {r.metadata.get('_source', 'unknown')})\n{r.content}"
             for i, r in enumerate(search_results)

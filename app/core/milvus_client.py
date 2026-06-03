@@ -46,10 +46,18 @@ class MilvusClientManager:
 
     # 常量定义
     COLLECTION_NAME: str = "biz"
-    VECTOR_DIM: int = 1024  # 统一使用 1024 维
     ID_MAX_LENGTH: int = 100
     CONTENT_MAX_LENGTH: int = 8000
     DEFAULT_SHARD_NUMBER: int = 2
+
+    @property
+    def vector_dim(self) -> int:
+        """根据 embedding 配置返回向量维度。
+        本地模型 (bge-small-zh) = 512，API 模型 (text-embedding-v4) = 1024。
+        """
+        if config.embedding_base_url == "local":
+            return 512
+        return 1024
 
     def __init__(self) -> None:
         """初始化 Milvus 客户端管理器"""
@@ -110,17 +118,17 @@ class MilvusClientManager:
                 
                 if vector_field and hasattr(vector_field, 'params') and 'dim' in vector_field.params:
                     existing_dim = vector_field.params['dim']
-                    if existing_dim != self.VECTOR_DIM:
+                    if existing_dim != self.vector_dim:
                         logger.warning(
-                            f"检测到向量维度不匹配！当前 collection 维度: {existing_dim}, 配置维度: {self.VECTOR_DIM}"
+                            f"检测到向量维度不匹配！当前 collection 维度: {existing_dim}, 配置维度: {self.vector_dim}"
                         )
                         logger.info(f"正在删除旧 collection '{self.COLLECTION_NAME}'...")
                         _ = utility.drop_collection(self.COLLECTION_NAME)
                         logger.info(f"正在重新创建 collection '{self.COLLECTION_NAME}'...")
                         self._create_collection()
-                        logger.info(f"成功重新创建 collection，维度: {self.VECTOR_DIM}")
+                        logger.info(f"成功重新创建 collection，维度: {self.vector_dim}")
                     else:
-                        logger.info(f"向量维度匹配: {self.VECTOR_DIM}")
+                        logger.info(f"向量维度匹配: {self.vector_dim}")
 
             # 加载 collection
             self._load_collection()
@@ -159,7 +167,7 @@ class MilvusClientManager:
             FieldSchema(
                 name="vector",
                 dtype=DataType.FLOAT_VECTOR,
-                dim=self.VECTOR_DIM,
+                dim=self.vector_dim,
             ),
             FieldSchema(
                 name="content",
